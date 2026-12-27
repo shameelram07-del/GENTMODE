@@ -76,3 +76,13 @@ footer { background: var(--deep); color: var(--blush); padding: 0 clamp(1.25rem,
   .week { z-index: 3; } #days li { flex-basis: 10.5rem; } footer { position: relative; z-index: 3; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+
+.say button { pointer-events: auto; min-height: 44px; border-bottom: 1px solid var(--brass); margin-top: .35rem; }
+.say button:hover { color: var(--brass); }
+dialog { width: min(27rem, calc(100vw - 2rem)); padding: 2rem; border: 0; background: var(--paper); color: var(--ink); }
+dialog::backdrop { background: rgba(30, 8, 14, .72); }
+dialog form { margin-top: 1.25rem; } dialog form div { display: flex; gap: .5rem; margin-top: .35rem; }
+dialog input { flex: 1; font: inherit; color: inherit; min-height: 48px; padding: 0 .9rem; border: 1px solid #a48e97; background: #fff; }
+dialog form button { min-height: 48px; padding: 0 1.25rem; background: var(--claret); color: #fff; font-weight: 550; }
+#found button { display: block; width: 100%; text-align: left; min-height: 48px; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+#placenote { margin-top: .75rem; } .ends { display: flex; justify-content: space-between; margin-top: 1rem; } .ends button { min-height: 44px; font-weight: 600; color: var(--claret); }

@@ -128,7 +128,7 @@ export class Stage {
       }
       if (slot === 'bottom' && !tucked && slots.top) cover = { high: 0.885 };
       const parts = sculpt(type, tuck), group = new THREE.Group(), under = slot === 'layer' && slots.outerwear ? 0.017 : 0, mat = clothMaterial(item, parts.lines, cover, tuck, under);
-      const add = (geo, m) => { const x = new THREE.Mesh(geo, m); x.castShadow = x.receiveShadow = true; group.add(x); };
+      const add = (geo, m) => { const x = new THREE.Mesh(geo, m); x.castShadow = !above.length; x.receiveShadow = true; group.add(x); }; // trimmed parts would still throw a shadow
       add(parts.shell, mat);
       if (parts.cloth.length) {
         const hidden = slot === 'top' && above.length && cover.x === 0.12 && cutFor(item.type) !== 'shirt';

@@ -1,7 +1,9 @@
 import { planOutfit, planDays, packList, signature, isNeutral } from './engine.js';
 import { WARDROBE } from './wardrobe.js';
-import { sampleWeather } from './weather.js';
+import { sampleWeather } from './sample-weather.js';
+import { findPlace, fetchForecast, windowWeather } from './weather.js';
 
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const $ = (id) => document.getElementById(id);
 const make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
@@ -10,7 +12,36 @@ const d0 = new Date(), start = `${d0.getFullYear()}-${String(d0.getMonth() + 1).
 const work = { office: [8, 17], gym: [17.5, 19], casual: [19, 22] }, free = { casual: [10, 22] };
 const schedule = { 0: free, 1: work, 2: work, 3: work, 4: work, 5: work, 6: { gym: [9, 10.5], casual: [11, 22] } };
 const index = (iso) => Math.round((Date.parse(iso) - Date.parse(start)) / 864e5);
-const { days } = planDays(items, { start, days: 7, schedule, weatherFor: (iso, a, b) => sampleWeather(index(iso), a, b) });
+// Kept on this device only. Private browsing can refuse storage; the app then just forgets.
+const store = {
+  get(k, or) { try { return JSON.parse(localStorage.getItem(`gentmode.${k}`)) ?? or; } catch { return or; } },
+  set(k, v) { try { localStorage.setItem(`gentmode.${k}`, JSON.stringify(v)); } catch { /* not kept */ } },
+};
+let place = store.get('place', null), hours = null, failed = false, days;
+const looks = Object.fromEntries(Object.entries(store.get('looks', {})).filter(([k]) => k.slice(0, 10) >= start)); // { 'date|mode': { slot: id } }
+function weatherFor(iso, from, to) {
+  if (!hours) return sampleWeather(index(iso), from, to);
+  const w = windowWeather(hours, iso, from, to);
+  w.wetFrom = null;
+  for (let h = Math.ceil(to) - 1; h >= from; h--) if (hours[`${iso}T${String(h).padStart(2, '0')}`]?.rainChance >= 45) w.wetFrom = h;
+  return w;
+}
+function plan() {
+  days = planDays(items, { start, days: 7, schedule, weatherFor }).days;
+  for (const d of days) for (const f of d.fits) {
+    const own = looks[`${d.date}|${f.mode}`];
+    if (own) f.slots = Object.fromEntries(Object.entries(own).map(([s, id]) => [s, items.find((i) => i.id === id) ?? null]));
+    f.own = !!own;
+  }
+}
+plan();
+function keep() {
+  const f = fit(), date = days[state.day].date;
+  f.slots = { ...state.slots }; f.own = true;
+  looks[`${date}|${f.mode}`] = Object.fromEntries(Object.entries(f.slots).filter(([, i]) => i).map(([s, i]) => [s, i.id]));
+  store.set('looks', looks);
+  if (f === days[state.day].fits[0]) shoot(state.day);
+}
 const say = (iso, opts) => new Date(iso + 'T12:00').toLocaleDateString('en-NZ', opts);
 const clock = (h) => ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'][Math.floor(h) % 12];
 
@@ -22,7 +53,7 @@ function choose(day, mode) {
   state.day = day;
   const now = new Date().getHours();
   state.mode = mode ?? (day === 0 ? days[0].fits.find((f) => f.to > now) ?? days[0].fits.at(-1) : days[day].fits[0]).mode;
-  state.slots = { ...fit().slots }; state.changed = false;
+  state.slots = { ...fit().slots }; state.changed = fit().own;
   paint();
 }
 function paint() {
@@ -31,7 +62,10 @@ function paint() {
   const feel = w.feels < 6 ? 'Freezing' : w.feels < 11 ? 'Cold' : w.feels < 16 ? 'Cool' : w.feels < 22 ? 'Mild' : 'Warm';
   const wet = w.rainChance >= 45;
   $('headline').replaceChildren(`${feel},`, make('i', { textContent: !wet ? 'and dry' : w.wetFrom > f.from + 1 ? `rain by ${clock(w.wetFrom)}` : 'and raining' }));
-  $('range').textContent = `${w.min}° to ${w.max}°`;
+  if (!w.known) $('headline').textContent = 'No forecast';
+  $('range').textContent = !w.known ? '' : hours ? `Feels like ${w.min}° to ${w.max}° in ${place.name}` : `${w.min}° to ${w.max}°, sample weather`;
+  $('setplace').textContent = place ? 'Change city' : 'Set your city';
+  $('source').textContent = `${hours ? 'Forecast by Open-Meteo. ' : failed ? 'The forecast couldn’t be reached, so this is sample weather. ' : 'Sample weather until you set your city. '}Shoes and gym kit marked stand-in aren’t yours yet. Your looks and city are saved on this device only.`;
   $('modes').replaceChildren(...day.fits.map((x) => {
     const t = (h) => `${Math.floor(h) % 12 || 12}${h % 1 ? ':30' : ''}`;
     const b = make('button', { onclick: () => choose(state.day, x.mode) }, cap(x.mode), make('small', { textContent: `${t(x.from)} to ${t(x.to)}` }));
@@ -88,6 +122,7 @@ function dress(i) {
   $('lookname').textContent = 'Your own look'; $('why').textContent = reason(fit().weather);
   $('live').textContent = `${i.name} ${worn ? 'off' : 'on'}`;
   stage?.wear(state.slots);
+  keep();
 }
 $('another').onclick = () => {
   const f = fit(), key = `${state.day}|${state.mode}`, seen = state.seen.get(key) ?? new Set([signature(f.slots)]);
@@ -95,21 +130,51 @@ $('another').onclick = () => {
   // Leave out the shirt or tee just shown, so each press is a visibly different look.
   const next = planOutfit(items, { mode: f.mode, weather: f.weather, date: days[state.day].date, avoid: seen, exclude: new Set([state.slots.top?.id]) });
   if (!next.slots.top) { seen.clear(); return; }
-  state.slots = next.slots; state.changed = false; paint();
+  state.slots = next.slots; state.changed = false; paint(); keep();
 };
 
 const cards = days.map((d, n) => {
-  const f = d.fits[0], c = make('canvas', { width: 400, height: 720 });
+  const c = make('canvas', { width: 400, height: 720 }), text = make('p');
   c.setAttribute('aria-hidden', 'true');
-  const b = make('button', { onclick: () => { choose(n, f.mode); $('look').scrollIntoView(); scrollTo({ top: 0 }); } }, c, make('h3', { textContent: n ? say(d.date, { weekday: 'long' }) : 'Today' }),
-    make('p', { textContent: `${cap(f.mode)}, ${f.weather.min}° to ${f.weather.max}°${f.weather.rainChance >= 45 ? ', rain' : ''}` }));
+  const b = make('button', { onclick: () => { choose(n, days[n].fits[0].mode); scrollTo({ top: 0 }); } }, c, make('h3', { textContent: n ? say(d.date, { weekday: 'long' }) : 'Today' }), text);
   $('days').append(make('li', {}, b));
-  return { c, slots: f.slots };
+  return { c, text };
 });
-choose(0);
+function label() {
+  cards.forEach(({ text }, n) => { const { mode, weather: w } = days[n].fits[0]; text.textContent = cap(mode) + (w.known ? `, ${w.min}° to ${w.max}°${w.rainChance >= 45 ? ', rain' : ''}` : ''); });
+}
+const shoot = (n) => { if (stage?.size) stage.snapshot(days[n].fits[0].slots, cards[n].c); };
+let round = 0;
+async function shootAll() { const mine = ++round; for (let n = 0; n < cards.length && mine === round; n++) { shoot(n); await pause(120); } }
+label(); choose(0);
+
+async function forecast() {
+  if (!place) return;
+  try { hours = await fetchForecast(place); failed = false; } catch (e) { console.warn(e); hours = null; failed = true; }
+  plan(); label(); choose(state.day, state.mode);
+  await shootAll();
+}
+function setPlace(p) { place = p; store.set('place', p); $('place').close(); return forecast(); }
+$('setplace').onclick = () => { $('found').replaceChildren(); $('placenote').textContent = ''; $('place').showModal(); $('city').focus(); };
+$('shut').onclick = () => $('place').close();
+$('search').onsubmit = async (e) => {
+  e.preventDefault(); $('placenote').textContent = 'Searching…';
+  try {
+    const list = await findPlace($('city').value.trim());
+    $('placenote').textContent = list.length ? '' : 'No match. Check the spelling, or try a larger town nearby.';
+    $('found').replaceChildren(...list.map((p) => make('button', { onclick: () => setPlace(p) }, `${p.name}, ${p.region}`)));
+  } catch { $('placenote').textContent = 'The search couldn’t be reached. Check your connection and try again.'; }
+};
+$('locate').onclick = () => {
+  $('placenote').textContent = 'Finding you…';
+  const no = () => { $('placenote').textContent = 'Your location isn’t available. Search for your city instead.'; };
+  if (!navigator.geolocation) return no();
+  // About 1 km is close enough for weather, so nothing finer is kept.
+  navigator.geolocation.getCurrentPosition(({ coords: c }) => setPlace({ name: 'your area', lat: +c.latitude.toFixed(2), lon: +c.longitude.toFixed(2) }), no, { timeout: 15000, maximumAge: 6e5 });
+};
+navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e));
 
 // The page is readable before the figure is sculpted.
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   await pause(30);
   try {
@@ -120,7 +185,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
     stage.wear(state.slots, false); stage.render(); canvas.classList.add('on');
     window.gentmode = stage;
     await pause(900);
-    for (const { c, slots } of cards) { stage.snapshot(slots, c); await pause(120); }
+    await shootAll();
     document.documentElement.dataset.ready = '1';
   } catch (e) { console.error(e); if (!stage?.size) { stage = null; $('fallback').hidden = false; } }
 })();
+forecast();
