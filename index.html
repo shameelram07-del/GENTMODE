@@ -25,7 +25,7 @@
     </section>
     <section class="panel">
       <div class="note"><h2 id="lookname"></h2><p id="why"></p><p id="pack"></p><button id="another">Show another look</button></div>
-      <div id="wardrobe" class="rail"><h2>The wardrobe</h2><div class="filters" id="filters" role="group" aria-label="Show"></div><div id="list"></div></div>
+      <div id="wardrobe" class="rail"><div class="head"><h2>The wardrobe</h2><button id="add">Add clothes</button></div><div class="filters" id="filters" role="group" aria-label="Show"></div><div id="list"></div><div class="copies"><p>Use another phone or computer too? Save a copy of your clothes here, then load it there.</p><button id="save">Save a copy</button><button id="load">Load a copy</button><input id="copy" type="file" accept=".json,application/json" hidden><p id="copynote" role="status"></p></div></div>
     </section>
   </div>
   <section class="week" id="week"><h2>The week, already dressed</h2><p>Choose a day to see it on the figure.</p><ol id="days"></ol></section>
@@ -37,6 +37,20 @@
   <div id="found"></div>
   <p id="placenote" role="status"></p>
   <div class="ends"><button id="locate">Use my location</button><button id="shut">Close</button></div>
+</dialog>
+<dialog id="piece" aria-labelledby="piecetitle">
+  <h2 id="piecetitle">Add clothes</h2>
+  <form id="pieceform" novalidate>
+    <input id="photos" type="file" accept="image/*" multiple hidden>
+    <div class="shot"><canvas id="shot" hidden aria-label="Photo of the piece. Tap the cloth to pick its colour."></canvas><div><button type="button" id="pick">Add photos</button><p id="shotnote">One piece in each photo. Choose several to add them one after another.</p></div></div>
+    <label for="kind">What is it?</label><select id="kind"></select>
+    <div class="two"><div><label for="colour">Colour</label><input id="colour" type="color"></div><div><label for="pattern">Pattern</label><select id="pattern"></select></div></div>
+    <label for="title">Name</label><input id="title" maxlength="60" autocomplete="off">
+    <fieldset><legend>Wear it to</legend><label><input type="checkbox" name="mode" value="office">Office</label><label><input type="checkbox" name="mode" value="gym">Gym</label><label><input type="checkbox" name="mode" value="casual">Casual</label></fieldset>
+    <fieldset><legend>Also</legend><label><input type="checkbox" id="rainproof">Keeps rain out</label><label><input type="checkbox" id="wash">In the wash</label></fieldset>
+    <p id="piecenote" role="alert"></p>
+    <div class="go"><button id="keep">Save</button><button type="button" id="skip">Cancel</button><button type="button" id="remove">Remove</button></div>
+  </form>
 </dialog>
 <p id="live" class="sr" role="status"></p>
 <script type="module" src="js/main.js"></script>

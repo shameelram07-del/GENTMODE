@@ -1,5 +1,7 @@
 import { planOutfit, planDays, packList, signature, isNeutral } from './engine.js';
 import { WARDROBE } from './wardrobe.js';
+import { closet, cleanCloset } from './closet.js';
+import { editor } from './editor.js';
 import { sampleWeather } from './sample-weather.js';
 import { findPlace, fetchForecast, windowWeather } from './weather.js';
 
@@ -7,7 +9,6 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const $ = (id) => document.getElementById(id);
 const make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const items = WARDROBE.map((i) => ({ ...i, inWash: false, lastWorn: null }));
 const d0 = new Date(), start = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`;
 const work = { office: [8, 17], gym: [17.5, 19], casual: [19, 22] }, free = { casual: [10, 22] };
 const schedule = { 0: free, 1: work, 2: work, 3: work, 4: work, 5: work, 6: { gym: [9, 10.5], casual: [11, 22] } };
@@ -15,8 +16,9 @@ const index = (iso) => Math.round((Date.parse(iso) - Date.parse(start)) / 864e5)
 // Kept on this device only. Private browsing can refuse storage; the app then just forgets.
 const store = {
   get(k, or) { try { return JSON.parse(localStorage.getItem(`gentmode.${k}`)) ?? or; } catch { return or; } },
-  set(k, v) { try { localStorage.setItem(`gentmode.${k}`, JSON.stringify(v)); } catch { /* not kept */ } },
+  set(k, v) { try { localStorage.setItem(`gentmode.${k}`, JSON.stringify(v)); return true; } catch { return false; } },
 };
+let changes = cleanCloset(store.get('closet', null)), items = closet(WARDROBE, changes);
 let place = store.get('place', null), hours = null, failed = false, days;
 const looks = Object.fromEntries(Object.entries(store.get('looks', {})).filter(([k]) => k.slice(0, 10) >= start)); // { 'date|mode': { slot: id } }
 function weatherFor(iso, from, to) {
@@ -30,8 +32,9 @@ function plan() {
   days = planDays(items, { start, days: 7, schedule, weatherFor }).days;
   for (const d of days) for (const f of d.fits) {
     const own = looks[`${d.date}|${f.mode}`];
-    if (own) f.slots = Object.fromEntries(Object.entries(own).map(([s, id]) => [s, items.find((i) => i.id === id) ?? null]));
-    f.own = !!own;
+    const lost = own && ['top', 'bottom', 'shoes'].some((s) => !items.some((i) => i.id === own[s]));
+    if (own && !lost) f.slots = Object.fromEntries(Object.entries(own).map(([s, id]) => [s, items.find((i) => i.id === id) ?? null]));
+    f.own = !!own && !lost;
   }
 }
 plan();
@@ -65,7 +68,7 @@ function paint() {
   if (!w.known) $('headline').textContent = 'No forecast';
   $('range').textContent = !w.known ? '' : hours ? `Feels like ${w.min}° to ${w.max}° in ${place.name}` : `${w.min}° to ${w.max}°, sample weather`;
   $('setplace').textContent = place ? 'Change city' : 'Set your city';
-  $('source').textContent = `${hours ? 'Forecast by Open-Meteo. ' : failed ? 'The forecast couldn’t be reached, so this is sample weather. ' : 'Sample weather until you set your city. '}Shoes and gym kit marked stand-in aren’t yours yet. Your looks and city are saved on this device only.`;
+  $('source').textContent = `${hours ? 'Forecast by Open-Meteo. ' : failed ? 'The forecast couldn’t be reached, so this is sample weather. ' : 'Sample weather until you set your city. '}${items.some((i) => i.note === 'stand-in') ? 'Pieces marked stand-in aren’t yours. Add your own and they disappear. ' : ''}Your clothes, photos, looks and city are saved on this device only.`;
   $('modes').replaceChildren(...day.fits.map((x) => {
     const t = (h) => `${Math.floor(h) % 12 || 12}${h % 1 ? ':30' : ''}`;
     const b = make('button', { onclick: () => choose(state.day, x.mode) }, cap(x.mode), make('small', { textContent: `${t(x.from)} to ${t(x.to)}` }));
@@ -83,12 +86,15 @@ function reason(w) {
   const worn = Object.values(state.slots).filter(Boolean), loud = worn.filter((i) => !isNeutral(i.color)), low = (i) => i.name.toLowerCase();
   const cover = state.slots.outerwear ?? state.slots.layer, out = [];
   out.push(state.mode === 'gym' ? 'Kept light, because you’ll warm up quickly.' : cover ? `The ${low(cover)} covers the ${w.min}° end of the day and comes off if it warms up.` : `No extra layer needed at ${w.max}°.`);
-  if (loud.length === 1) out.push(`The ${low(loud[0])} brings the colour, and everything else stays quiet.`);
+  const gap = ['top', 'bottom', 'shoes'].filter((s) => !state.slots[s]);
+  if (gap.length) return `Nothing in your wardrobe fits this yet: add ${gap.map((s) => ({ top: 'a top', bottom: 'trousers or shorts', shoes: 'shoes' })[s]).join(' and ')} for ${{ office: 'the office', gym: 'the gym', casual: 'time off' }[state.mode]}.`;
+  if (loud.length === 1) out.push(`The ${low(loud[0])} ${/s$/.test(loud[0].type) ? 'bring' : 'brings'} the colour, and everything else stays quiet.`);
   return out.join(' ');
 }
 const FILTERS = { all: 'Everything', outerwear: 'Outerwear', layer: 'Knits and layers', top: 'Shirts and tees', bottom: 'Trousers', shoes: 'Shoes' };
 const RANK = Object.keys(FILTERS);
 function swatch(i) {
+  if (i.photo) return make('img', { className: 'cloth', src: i.photo, alt: '' });
   const c = make('span', { className: 'cloth' }), ink = parseInt(i.color.slice(1, 3), 16) > 130 ? 'rgba(40,30,34,.42)' : 'rgba(255,255,255,.4)';
   c.style.setProperty('--c', i.color);
   const p = { striped: `repeating-linear-gradient(90deg, ${ink} 0 2px, transparent 2px 9px)`, checked: `repeating-linear-gradient(90deg, ${ink} 0 1px, transparent 1px 13px), repeating-linear-gradient(0deg, ${ink} 0 1px, transparent 1px 13px)`,
@@ -107,15 +113,18 @@ function list() {
       make('span', {}, make('span', { className: 'name', textContent: i.name }), make('small', { textContent: cap(i.type) + (i.note ? `, ${i.note}` : '') })),
       make('span', { className: 'act', textContent: worn ? (optional ? 'Take off' : 'Wearing') : 'Put on' }));
     b.dataset.id = i.id; b.setAttribute('aria-pressed', worn);
-    return b;
+    const e = make('button', { className: 'edit', textContent: 'Edit', onclick: () => edit.open(i) });
+    e.setAttribute('aria-label', `Edit ${i.name}`);
+    return make('div', { className: 'row' }, b, e);
   }));
+  if (!shown.length) $('list').append(make('p', { className: 'none', textContent: 'Nothing here yet. Choose Add clothes to put something in.' }));
 }
 function dress(i) {
   const worn = state.slots[i.category]?.id === i.id, optional = i.category === 'outerwear' || i.category === 'layer';
   if (worn && !optional) return;
   state.slots = { ...state.slots, [i.category]: worn ? null : i }; state.changed = true;
   // Keep the list where it is while someone is browsing: update rows in place rather than re-sorting.
-  for (const b of $('list').children) {
+  for (const b of $('list').querySelectorAll('.piece')) {
     const x = items.find((y) => y.id === b.dataset.id), w = state.slots[x.category]?.id === x.id, o = x.category === 'outerwear' || x.category === 'layer';
     b.setAttribute('aria-pressed', w); b.lastChild.textContent = w ? (o ? 'Take off' : 'Wearing') : 'Put on';
   }
@@ -144,6 +153,18 @@ function label() {
   cards.forEach(({ text }, n) => { const { mode, weather: w } = days[n].fits[0]; text.textContent = cap(mode) + (w.known ? `, ${w.min}° to ${w.max}°${w.rainChance >= 45 ? ', rain' : ''}` : ''); });
 }
 const shoot = (n) => { if (stage?.size) stage.snapshot(days[n].fits[0].slots, cards[n].c); };
+// Clothes added, corrected or removed by the owner. Returns false if the device has no room left.
+function update(next, show) {
+  if (!store.set('closet', next)) return false;
+  changes = next; items = closet(WARDROBE, changes); state.seen.clear();
+  plan(); label(); choose(state.day, state.mode);
+  const i = show && items.find((x) => x.id === show);
+  if (i && i.modes.includes(state.mode) && !i.inWash && state.slots[i.category]?.id !== i.id) dress(i);
+  if (i) $('live').textContent = `${i.name} saved`;
+  shootAll();
+  return true;
+}
+const edit = editor({ changes: () => changes, update, catalogue: WARDROBE });
 let round = 0;
 async function shootAll() { const mine = ++round; for (let n = 0; n < cards.length && mine === round; n++) { shoot(n); await pause(120); } }
 label(); choose(0);

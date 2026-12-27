@@ -160,7 +160,7 @@ export class Stage {
       }
       if (parts.lace) add(parts.lace, flat(SHOES.has(item.type) && item.type !== 'sneakers' && item.type !== 'trainers' ? '#1a1210' : '#f4f1ec', 0.8));
       if (parts.sole) add(parts.sole, flat(type === 'dress shoes' || type === 'boots' ? '#1c1513' : '#f1eee8', 0.7));
-      group.userData = { id: item.id, key: `${item.id}|${tuck}|${JSON.stringify(cover)}|${under}`, mat };
+      group.userData = { id: item.id, key: `${item.id}|${item.type}${item.color}${item.pattern}|${tuck}|${JSON.stringify(cover)}|${under}`, mat };
       g[slot] = group;
     }
     return g;
