@@ -184,7 +184,7 @@ try { navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e)); 
   try {
     const { Stage } = await import('./stage.js'), canvas = $('figure');
     stage = new Stage(canvas);
-    const fitCanvas = () => { const r = canvas.parentElement.getBoundingClientRect(); stage.frame = r.width < 560 ? { y: 0.94, h: 2.4, x: 0.21 } : { y: 0.93, h: 2.14, x: 0.13 }; stage.resize(Math.round(r.width), Math.round(r.height)); };
+    const fitCanvas = () => { const r = canvas.parentElement.getBoundingClientRect(); stage.frame = r.width < 560 ? { y: 0.85, h: 2.56, x: 0.21 } : { y: 0.93, h: 2.14, x: 0.13 }; stage.resize(Math.round(r.width), Math.round(r.height)); };
     new ResizeObserver(fitCanvas).observe(canvas.parentElement); fitCanvas();
     stage.paused = store.get('still', false); $('hold').textContent = stage.paused ? 'Move' : 'Hold still'; $('hold').hidden = stage.still;
     stage.wear(state.slots, false); stage.render(); canvas.classList.add('on');

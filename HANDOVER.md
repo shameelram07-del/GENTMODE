@@ -76,8 +76,8 @@ The sheets are ready when:
 | Outfit planning, seven-day view | Working |
 | Live weather by city | Working |
 | Install to phone, open offline | Working |
-| Movement: breathing, weight shifts and eight gestures | Working, on the mannequin |
-| The owner’s likeness | Waiting for the two sheets |
+| Movement: breathing, weight shifts and eight gestures | Working |
+| The owner’s likeness | Live. Modelled in `js/person.js` from the body sheet |
 | Shoes and gym clothes | Stand-ins, to be replaced with the owner’s own |
 | Adding or editing clothes in the app | Not built |
 | Scanning the wardrobe from video | Scanner drafted, not in the live app. It needs a server and a paid AI key |
