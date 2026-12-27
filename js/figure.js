@@ -3,18 +3,18 @@
 import * as THREE from 'three';
 
 const { min, max, abs, sqrt, sin, cos, exp, PI } = Math;
-export const mix = (a, b, t) => a + (b - a) * t;
+const mix = (a, b, t) => a + (b - a) * t;
 const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
-export const step = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
-export const smin = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; };
-export const ball = (x, y, z, r) => sqrt(x * x + y * y + z * z) - r;
-export const egg = (x, y, z, a, b, c) => {
+const step = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const smin = (a, b, k) => { const h = max(k - abs(a - b), 0) / k; return min(a, b) - h * h * k * 0.25; };
+const ball = (x, y, z, r) => sqrt(x * x + y * y + z * z) - r;
+const egg = (x, y, z, a, b, c) => {
   const k = sqrt((x / a) ** 2 + (y / b) ** 2 + (z / c) ** 2), g = sqrt((x / a / a) ** 2 + (y / b / b) ** 2 + (z / c / c) ** 2);
   return g ? (k * (k - 1)) / g : -min(a, b, c);
 };
 // Tapered limb from a to b. Also reports how far along the point sits.
 let along = 0;
-export const limb = (x, y, z, a, b, ra, rb) => {
+const limb = (x, y, z, a, b, ra, rb) => {
   const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
   const t = ((x - a[0]) * dx + (y - a[1]) * dy + (z - a[2]) * dz) / (dx * dx + dy * dy + dz * dz);
   along = t;
@@ -61,12 +61,14 @@ export const leg = (x, y, z, r0, r1, r2, k = 0.04) =>
   smin(limb(x, y, z, HIP, KNEE, r0, r1), limb(x, y, z, KNEE, ANKLE, r1, r2), k);
 
 // The slope from neck to shoulder point.
-const yoke = (x, y, z, g) => limb(x, y, z, [0, 1.496, -0.024], [0.168, 1.418, -0.016], 0.034 + g, 0.04 + g);
+const yoke = (x, y, z, g) => limb(x, y, z, [0.03, 1.492, -0.024], [0.168, 1.418, -0.016], 0.034 + g, 0.04 + g);
 
 function body(x, y, z) {
   x = abs(x);
   let d = torso(x, y, z);
-  d = smin(d, limb(x, y, z, [0, 1.47, -0.016], [0, 1.6, -0.012], 0.0585, 0.056), 0.05);
+  d = smin(d, limb(x, y, z, [0, 1.47, -0.018], [0, 1.62, 0.004], 0.056, 0.051), 0.05);
+  // An abstract head: an egg with a jaw plane, no features.
+  d = smin(d, smin(egg(x, y - 1.73, z - 0.006, 0.075, 0.105, 0.096), egg(x, y - 1.672, z - 0.03, 0.054, 0.066, 0.064), 0.05), 0.022);
   d = smin(d, yoke(x, y, z, 0), 0.05);
   const a = arm(x, y, z, 0.051, 0.039, 0.025);
   d = smin(d, a, 0.055);
@@ -222,11 +224,11 @@ const grad = (f, x, y, z, e, out) => {
 };
 
 /** Surface nets, with a coarse pass first so empty space costs almost nothing. */
-export function mesh({ field, cut, box, cell = 0.0095, reach = 1.9 }) {
+function mesh({ field, cut, box, cell = 0.0095 }) {
   const [lo, hi] = box, n = [0, 1, 2].map((i) => Math.ceil((hi[i] - lo[i]) / cell) + 1), [nx, ny, nz] = n, sy = nx, sz = nx * ny;
   const v = new Float32Array(nx * ny * nz), B = 4;
   for (let k = 0; k < nz; k += B) for (let j = 0; j < ny; j += B) for (let i = 0; i < nx; i += B) {
-    const m = field(lo[0] + (i + 1.5) * cell, lo[1] + (j + 1.5) * cell, lo[2] + (k + 1.5) * cell), far = abs(m) > cell * B * reach;
+    const m = field(lo[0] + (i + 1.5) * cell, lo[1] + (j + 1.5) * cell, lo[2] + (k + 1.5) * cell), far = abs(m) > cell * B * 1.9;
     for (let c = k; c < min(k + B, nz); c++) for (let b = j; b < min(j + B, ny); b++) for (let a = i; a < min(i + B, nx); a++)
       v[a + b * sy + c * sz] = far ? m : field(lo[0] + a * cell, lo[1] + b * cell, lo[2] + c * cell);
   }
@@ -441,4 +443,4 @@ export function belt() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setIndex(I); geo.computeVertexNormals();
   return { geo, z: frontZ(waist, 0, 1.0) };
 }
-export const mannequin = () => mesh({ field: body, cut: (x, y) => max(0.06 - y, (abs(x) > 0.22 ? 0.93 : 0) - y), box: [[-0.34, 0.03, -0.2], [0.34, 1.68, 0.2]], cell: 0.0095 });
+export const mannequin = () => mesh({ field: body, cut: (x, y) => max(0.06 - y, (abs(x) > 0.22 ? 0.93 : 0) - y), box: [[-0.34, 0.03, -0.2], [0.34, 1.86, 0.2]], cell: 0.0095 });
