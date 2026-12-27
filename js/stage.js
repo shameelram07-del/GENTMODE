@@ -2,10 +2,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
 import { sculpt, mannequin, hands, belt, cutFor } from './figure.js';
+import { Rig } from './motion.js';
 
 const PATTERN = { plain: 0, striped: 1, checked: 2, printed: 3, textured: 4 };
 const WEAVE = { knit: 1, sweatshirt: 0.35, hoodie: 0.35, joggers: 0.35, puffer: 0, 'rain jacket': 0 };
 const SHOES = new Set(['dress shoes', 'boots', 'sneakers', 'trainers']);
+const KIND = { bottom: 'lower', shoes: 'shoes' };
+const SHORT = new Set(['tee', 'training top', 'polo', 'short-sleeve shirt']);
 const SMART = new Set(['trousers', 'chinos']);
 
 function clothMaterial(item, lines, cover, tuck, under = 0) {
@@ -76,8 +79,16 @@ export class Stage {
     const edge = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.0035, 8, 160), new THREE.MeshStandardMaterial({ color: '#d9a869', metalness: 1, roughness: 0.25 }));
     edge.rotation.x = Math.PI / 2; edge.position.y = -0.002; scene.add(edge);
     const bronze = new THREE.MeshPhysicalMaterial({ color: '#c9a184', roughness: 0.42, metalness: 0.25, clearcoat: 0.25, clearcoatRoughness: 0.4 });
-    this.body = new THREE.Mesh(mannequin(), bronze); this.body.castShadow = this.body.receiveShadow = true; this.table.add(this.body);
-    const fingers = new THREE.Mesh(hands(), bronze); fingers.castShadow = fingers.receiveShadow = true; this.table.add(fingers);
+    // Skin under clothes is not drawn, so it can't show through when cloth bends. 0: bare, 1: short sleeves, 2: long sleeves.
+    this.dressed = { value: 0 };
+    bronze.onBeforeCompile = (s) => {
+      s.uniforms.uDressed = this.dressed;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest; uniform float uDressed;')
+        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uDressed > 0.5 && vRest.y > 0.935 && vRest.y < 1.44 && (uDressed > 1.5 || abs(vRest.x) < 0.2 || vRest.y > 1.26)) discard;');
+    };
+    this.rig = new Rig(this.table);
+    for (const geo of [mannequin(), hands()]) { const m = this.rig.mesh(geo, bronze, 'body'); m.castShadow = m.receiveShadow = true; this.table.add(m); }
     this.worn = {}; this.angle = -0.38; this.spin = 0; this.tilt = 0; this.dirty = true; this.anims = [];
     this.frame = { y: 0.93, h: 2.12, x: 0 };
     this.#drag();
@@ -89,7 +100,8 @@ export class Stage {
       requestAnimationFrame(tick);
       const dt = Math.min(0.05, (t - last) / 1000); last = t;
       if (!this.visible || document.hidden) return;
-      if (!this.held) { this.angle += this.spin * dt; this.spin *= 0.94; if (!this.still && !this.paused) this.angle += dt * 0.16; }
+      if (!this.held) { this.angle += this.spin * dt; this.spin *= 0.94; }
+      if (!this.still && !this.paused) this.rig.update(dt);
       for (const a of [...this.anims]) { a.t = Math.min(1, a.t + dt / 0.75); a.fn(a.t); if (a.t === 1) this.anims.splice(this.anims.indexOf(a), 1); this.dirty = true; }
       if (this.dirty || this.held || Math.abs(this.spin) > 0.001 || (!this.still && !this.paused)) this.render();
     };
@@ -113,6 +125,8 @@ export class Stage {
   }
   render() { this.table.rotation.y = this.angle; this.renderer.render(this.scene, this.camera); this.dirty = false; }
 
+  // Someone who has just been handed a new piece looks down and straightens it.
+  react(slot) { if (!this.still && !this.paused) this.rig.play(slot === 'shoes' ? 'step' : slot === 'bottom' ? 'hip' : 'cuffs'); }
   #build(slots) {
     const g = {}, tucked = slots.top?.type === 'shirt' && SMART.has(slots.bottom?.type);
     for (const [slot, item] of Object.entries(slots)) {
@@ -127,8 +141,8 @@ export class Stage {
         cover = closed ? { x: 0.12, low: 1.44 } : { x: 0.165, low: slot === 'top' && !tuck ? 0.875 : -9 };
       }
       if (slot === 'bottom' && !tucked && slots.top) cover = { high: 0.885 };
-      const parts = sculpt(type, tuck), group = new THREE.Group(), under = slot === 'layer' && slots.outerwear ? 0.017 : 0, mat = clothMaterial(item, parts.lines, cover, tuck, under);
-      const add = (geo, m) => { const x = new THREE.Mesh(geo, m); x.castShadow = !above.length; x.receiveShadow = true; group.add(x); }; // trimmed parts would still throw a shadow
+      const parts = sculpt(type, tuck), group = new THREE.Group(), under = !above.length || tuck ? 0 : slot === 'layer' ? 0.017 : 0.014, mat = clothMaterial(item, parts.lines, cover, tuck, under);
+      const add = (geo, m) => { const x = this.rig.mesh(geo, m, KIND[slot] ?? 'upper', parts.cut); x.castShadow = !above.length; x.receiveShadow = true; group.add(x); }; // trimmed parts would still throw a shadow
       add(parts.shell, mat);
       if (parts.cloth.length) {
         const hidden = slot === 'top' && above.length && cover.x === 0.12 && cutFor(item.type) !== 'shirt';
@@ -152,7 +166,8 @@ export class Stage {
     return g;
   }
   wear(slots, animate = true) {
-    const next = this.#build(slots);
+    const next = this.#build(slots), tops = ['top', 'layer', 'outerwear'].map((s) => slots[s]).filter(Boolean);
+    this.dressed.value = !slots.top ? 0 : tops.some((i) => !SHORT.has(cutFor(i.type))) ? 2 : 1;
     for (const slot of new Set([...Object.keys(this.worn), ...Object.keys(next)])) {
       const old = this.worn[slot], now = next[slot];
       if (old?.userData.key === now?.userData.key) { if (now) next[slot] = old; continue; }
@@ -169,15 +184,15 @@ export class Stage {
   }
   /** Draw another outfit into a 2D canvas without disturbing what is on screen. */
   snapshot(slots, target, angle = -0.42) {
-    const keep = { worn: this.worn, angle: this.angle, anims: this.anims, ratio: this.renderer.getPixelRatio() }, [w, h] = [target.width, target.height];
+    const keep = { dressed: this.dressed.value, worn: this.worn, angle: this.angle, anims: this.anims, ratio: this.renderer.getPixelRatio() }, [w, h] = [target.width, target.height];
     this.table.remove(...Object.values(keep.worn));
     this.worn = {}; this.wear(slots, false);
     this.angle = angle; this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); this.aim(w / h, { y: 0.92, h: 2.02, x: 0 });
-    this.render();
+    this.rig.pose(true); this.render();
     target.getContext('2d').drawImage(this.canvas, 0, 0);
     for (const g of Object.values(this.worn)) { this.table.remove(g); g.traverse((o) => o.material?.dispose()); }
     Object.assign(this, { worn: keep.worn, angle: keep.angle, anims: keep.anims });
-    this.table.add(...Object.values(keep.worn));
-    this.renderer.setPixelRatio(keep.ratio); this.resize(...this.size); this.render();
+    this.table.add(...Object.values(keep.worn)); this.dressed.value = keep.dressed;
+    this.renderer.setPixelRatio(keep.ratio); this.resize(...this.size); this.rig.pose(this.still); this.render();
   }
 }

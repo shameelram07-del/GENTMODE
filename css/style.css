@@ -86,3 +86,6 @@ dialog input { flex: 1; font: inherit; color: inherit; min-height: 48px; padding
 dialog form button { min-height: 48px; padding: 0 1.25rem; background: var(--claret); color: #fff; font-weight: 550; }
 #found button { display: block; width: 100%; text-align: left; min-height: 48px; padding: .5rem 0; border-bottom: 1px solid var(--line); }
 #placenote { margin-top: .75rem; } .ends { display: flex; justify-content: space-between; margin-top: 1rem; } .ends button { min-height: 44px; font-weight: 600; color: var(--claret); }
+#hold { position: absolute; right: clamp(1.25rem, 3vw, 2.75rem); bottom: 2rem; min-height: 44px; color: #fff; border-bottom: 1px solid var(--brass); }
+#hold[hidden] { display: none; }
+@media (max-width: 820px) { #hold { bottom: .25rem; right: 1.25rem; } }

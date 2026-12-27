@@ -44,19 +44,20 @@ const profile = (rows) => {
   };
 };
 
-const SHOULDER = [0.17, 1.404, -0.014], ELBOW = [0.252, 1.135, -0.03], WRIST = [0.283, 0.885, 0.035];
-const HIP = [0.086, 0.92, -0.004], KNEE = [0.104, 0.5, 0.012], ANKLE = [0.118, 0.085, -0.022];
+export const SHOULDER = [0.17, 1.404, -0.014], ELBOW = [0.252, 1.135, -0.03], WRIST = [0.283, 0.885, 0.035];
+export const HIP = [0.086, 0.92, -0.004], KNEE = [0.104, 0.5, 0.012], ANKLE = [0.118, 0.085, -0.022];
 const TORSO = [[0.84, 0.13, 0.095, -0.01], [0.94, 0.166, 0.115, -0.014], [1.04, 0.152, 0.104, -0.002], [1.12, 0.138, 0.095, 0.004],
   [1.22, 0.15, 0.106, 0.004], [1.32, 0.17, 0.12, 0.002], [1.4, 0.172, 0.112, -0.006], [1.455, 0.142, 0.085, -0.014], [1.495, 0.085, 0.062, -0.016], [1.53, 0.054, 0.053, -0.01]];
-const torso = profile(TORSO);
+export const torso = profile(TORSO);
 
-const arm = (x, y, z, r0, r1, r2, k = 0.03) => {
+export const arm = (x, y, z, r0, r1, r2, k = 0.03) => {
   const u = limb(x, y, z, SHOULDER, ELBOW, r0, r1), tu = along;
   const f = limb(x, y, z, ELBOW, WRIST, r1, r2), tf = along;
   along = min(tu, 1) + max(tf, 0);
   return smin(u, f, k);
 };
-const leg = (x, y, z, r0, r1, r2, k = 0.04) =>
+export const armAlong = () => along;
+export const leg = (x, y, z, r0, r1, r2, k = 0.04) =>
   smin(limb(x, y, z, HIP, KNEE, r0, r1), limb(x, y, z, KNEE, ANKLE, r1, r2), k);
 
 // The slope from neck to shoulder point.
@@ -133,7 +134,7 @@ function upper(o) {
     if (o.open && z > 0) c = max(c, o.open(y) - x);
     return c;
   };
-  return { field, cut, neck: o.neck, box: [[-0.42, h - 0.03, -0.24], [0.42, 1.6, 0.24]] };
+  return { field, cut, neck: o.neck, r: o.r, ease: e, sleeve: o.sleeve, box: [[-0.42, h - 0.03, -0.24], [0.42, 1.6, 0.24]] };
 }
 
 function lower(o) {
@@ -424,11 +425,11 @@ export function sculpt(type, tuck = false) {
   const key = `${type}|${tuck}`;
   if (!cache.has(key)) {
     const cut = CUTS[type](tuck), detail = DETAIL[type]?.(cut, tuck) ?? {};
-    cache.set(key, { shell: mesh(cut), cloth: detail.cloth ?? [], trim: detail.trim ?? [], lines: detail.lines ?? [], sole: cut.extra ? mesh(cut.extra) : null, lace: cut.lace ? mesh(cut.lace) : null });
+    cache.set(key, { cut, shell: mesh(cut), cloth: detail.cloth ?? [], trim: detail.trim ?? [], lines: detail.lines ?? [], sole: cut.extra ? mesh(cut.extra) : null, lace: cut.lace ? mesh(cut.lace) : null });
   }
   return cache.get(key);
 }
-export const hands = () => mesh({ field: hand, cut: (x, y) => y - 0.95, box: [[-0.32, 0.69, 0], [0.32, 0.97, 0.13]], cell: 0.0042 });
+export const hands = () => mesh({ field: hand, cut: (x, y) => y - 0.95, box: [[-0.32, 0.69, -0.03], [0.32, 0.97, 0.13]], cell: 0.0042 });
 /** Belt: a band that follows the waist of tucked trousers. */
 export function belt() {
   const waist = CUTS.chinos().field, U = 120, P = [], I = [], rows = [[-0.001, 0.984], [0.0045, 0.986], [0.0052, 1.0], [0.0045, 1.014], [-0.001, 1.016]];

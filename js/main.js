@@ -121,7 +121,7 @@ function dress(i) {
   }
   $('lookname').textContent = 'Your own look'; $('why').textContent = reason(fit().weather);
   $('live').textContent = `${i.name} ${worn ? 'off' : 'on'}`;
-  stage?.wear(state.slots);
+  stage?.wear(state.slots); stage?.react(i.category);
   keep();
 }
 $('another').onclick = () => {
@@ -172,6 +172,10 @@ $('locate').onclick = () => {
   // About 1 km is close enough for weather, so nothing finer is kept.
   navigator.geolocation.getCurrentPosition(({ coords: c }) => setPlace({ name: 'your area', lat: +c.latitude.toFixed(2), lon: +c.longitude.toFixed(2) }), no, { timeout: 15000, maximumAge: 6e5 });
 };
+$('hold').onclick = () => {
+  if (!stage) return;
+  stage.paused = !stage.paused; $('hold').textContent = stage.paused ? 'Move' : 'Hold still'; store.set('still', stage.paused);
+};
 navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e));
 
 // The page is readable before the figure is sculpted.
@@ -182,6 +186,7 @@ navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e));
     stage = new Stage(canvas);
     const fitCanvas = () => { const r = canvas.parentElement.getBoundingClientRect(); stage.frame = r.width < 560 ? { y: 0.94, h: 2.4, x: 0.21 } : { y: 0.93, h: 2.14, x: 0.13 }; stage.resize(Math.round(r.width), Math.round(r.height)); };
     new ResizeObserver(fitCanvas).observe(canvas.parentElement); fitCanvas();
+    stage.paused = store.get('still', false); $('hold').textContent = stage.paused ? 'Move' : 'Hold still'; $('hold').hidden = stage.still;
     stage.wear(state.slots, false); stage.render(); canvas.classList.add('on');
     window.gentmode = stage;
     await pause(900);
