@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
 import { sculpt, mannequin, hands, belt, cutFor } from './figure.js';
 import { Rig } from './motion.js';
+import { skinMaterial, headMesh, features } from './person.js';
 
 const PATTERN = { plain: 0, striped: 1, checked: 2, printed: 3, textured: 4 };
 const WEAVE = { knit: 1, sweatshirt: 0.35, hoodie: 0.35, joggers: 0.35, puffer: 0, 'rain jacket': 0 };
@@ -20,14 +21,14 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
   });
   const segs = Array.from({ length: 12 }, (_, i) => new THREE.Vector4(...(lines[i] ?? [9, 9, 9, 9])));
   const u = m.userData.u = {
-    uReveal: { value: 1 }, uUnder: { value: under }, uPattern: { value: PATTERN[item.pattern] ?? 0 }, uWeave: { value: shoe ? 0 : WEAVE[item.type] ?? 0.12 }, uSegs: { value: segs },
+    uReveal: { value: 1 }, uUnder: { value: under }, uWaist: { value: cover?.high && cover.low == null ? 0.02 : 0 }, uPattern: { value: PATTERN[item.pattern] ?? 0 }, uWeave: { value: shoe ? 0 : WEAVE[item.type] ?? 0.12 }, uSegs: { value: segs },
     uCover: { value: new THREE.Vector4(cover?.x ?? 9, cover?.low ?? -9, cover?.high ?? 9, tuck ? 1.01 : -9) },
     uLight: { value: new THREE.Color(item.color).getHSL({}).l > 0.45 ? 1 : 0 },
   };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uUnder;')
-      .replace('#include <begin_vertex>', 'vObj = position; vObjN = normal; vec3 transformed = position + normal * ((1.0 - uReveal) * 0.05 - uUnder * (1.0 - smoothstep(1.38, 1.47, position.y)));');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; attribute vec3 aRest; uniform float uReveal, uUnder, uWaist;')
+      .replace('#include <begin_vertex>', 'vObj = aRest; vObjN = normal; vec3 transformed = position + normal * ((1.0 - uReveal) * 0.05 - uUnder * (1.0 - smoothstep(1.38, 1.47, position.y)) - uWaist * smoothstep(0.8, 0.875, aRest.y));');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uPattern, uWeave, uLight; uniform vec4 uSegs[12]; uniform vec4 uCover;
       float hash(vec3 p) { return fract(sin(dot(floor(p), vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -78,17 +79,11 @@ export class Stage {
     plinth.position.y = -0.0355; plinth.receiveShadow = true; scene.add(plinth);
     const edge = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.0035, 8, 160), new THREE.MeshStandardMaterial({ color: '#d9a869', metalness: 1, roughness: 0.25 }));
     edge.rotation.x = Math.PI / 2; edge.position.y = -0.002; scene.add(edge);
-    const bronze = new THREE.MeshPhysicalMaterial({ color: '#c9a184', roughness: 0.42, metalness: 0.25, clearcoat: 0.25, clearcoatRoughness: 0.4 });
     // Skin under clothes is not drawn, so it can't show through when cloth bends. 0: bare, 1: short sleeves, 2: long sleeves.
     this.dressed = { value: 0 };
-    bronze.onBeforeCompile = (s) => {
-      s.uniforms.uDressed = this.dressed;
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest; uniform float uDressed;')
-        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (uDressed > 0.5 && vRest.y > 0.935 && vRest.y < 1.44 && (uDressed > 1.5 || abs(vRest.x) < 0.2 || vRest.y > 1.26)) discard;');
-    };
-    this.rig = new Rig(this.table);
-    for (const geo of [mannequin(), hands()]) { const m = this.rig.mesh(geo, bronze, 'body'); m.castShadow = m.receiveShadow = true; this.table.add(m); }
+    const flesh = skinMaterial(this.dressed);
+    this.rig = new Rig(this.table, features);
+    for (const geo of [mannequin(), hands(), headMesh()]) { const m = this.rig.mesh(geo, flesh, 'body'); m.castShadow = m.receiveShadow = true; this.table.add(m); }
     this.worn = {}; this.angle = -0.38; this.spin = 0; this.tilt = 0; this.dirty = true; this.anims = [];
     this.frame = { y: 0.93, h: 2.12, x: 0 };
     this.#drag();

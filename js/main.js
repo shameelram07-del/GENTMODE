@@ -176,7 +176,7 @@ $('hold').onclick = () => {
   if (!stage) return;
   stage.paused = !stage.paused; $('hold').textContent = stage.paused ? 'Move' : 'Hold still'; store.set('still', stage.paused);
 };
-navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e));
+try { navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e)); } catch { /* not offered inside some previews */ }
 
 // The page is readable before the figure is sculpted.
 (async () => {
