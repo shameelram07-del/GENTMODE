@@ -11,6 +11,18 @@ const KIND = { bottom: 'lower', shoes: 'shoes' };
 const SHORT = new Set(['tee', 'training top', 'polo', 'short-sleeve shirt']);
 const SMART = new Set(['trousers', 'chinos']);
 
+// Real fabric, cut from a picture of the front of the shirt.
+const loader = new THREE.TextureLoader(), arts = new Map();
+function art(item) {
+  if (!item?.art) return null;
+  if (!arts.has(item.art)) {
+    const a = { map: null };
+    a.done = loader.loadAsync(`${item.art}.webp`).then((t) => { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping; t.anisotropy = 8; a.map = t; }).catch(() => arts.delete(item.art)); // plain colour until it can be fetched
+    arts.set(item.art, a);
+  }
+  return arts.get(item.art);
+}
+
 function clothMaterial(item, lines, cover, tuck, under = 0) {
   const shoe = SHOES.has(item.type), shiny = item.type === 'dress shoes' || item.type === 'puffer';
   const m = new THREE.MeshPhysicalMaterial({
@@ -20,8 +32,9 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
   });
   const segs = Array.from({ length: 12 }, (_, i) => new THREE.Vector4(...(lines[i] ?? [9, 9, 9, 9])));
   const u = m.userData.u = {
-    uReveal: { value: 1 }, uUnder: { value: under }, uPattern: { value: PATTERN[item.pattern] ?? 0 }, uWeave: { value: shoe ? 0 : WEAVE[item.type] ?? 0.12 }, uSegs: { value: segs },
+    uReveal: { value: 1 }, uUnder: { value: under }, uPattern: { value: art(item)?.map ? 0 : PATTERN[item.pattern] ?? 0 }, uWeave: { value: shoe ? 0 : WEAVE[item.type] ?? 0.12 }, uSegs: { value: segs },
     uCover: { value: new THREE.Vector4(cover?.x ?? 9, cover?.low ?? -9, cover?.high ?? 9, tuck ? 1.01 : -9) },
+    uArt: { value: art(item)?.map ?? null }, uHasArt: { value: art(item)?.map ? 1 : 0 }, uLoose: { value: 0 },
     uLight: { value: new THREE.Color(item.color).getHSL({}).l > 0.45 ? 1 : 0 },
   };
   m.onBeforeCompile = (s) => {
@@ -29,7 +42,7 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uUnder;')
       .replace('#include <begin_vertex>', 'vObj = position; vObjN = normal; vec3 transformed = position + normal * ((1.0 - uReveal) * 0.05 - uUnder * (1.0 - smoothstep(1.38, 1.47, position.y)));');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uPattern, uWeave, uLight; uniform vec4 uSegs[12]; uniform vec4 uCover;
+      varying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uPattern, uWeave, uLight; uniform vec4 uSegs[12]; uniform vec4 uCover; uniform sampler2D uArt; uniform float uHasArt, uLoose;
       float hash(vec3 p) { return fract(sin(dot(floor(p), vec3(127.1, 311.7, 74.7))) * 43758.5453); }
       float seg(vec2 p, vec4 s) { vec2 a = p - s.xy, b = s.zw - s.xy; return length(a - b * clamp(dot(a, b) / max(dot(b, b), 1e-6), 0.0, 1.0)); }
       float band(float x, float w) { float f = min(fwidth(x), 0.12) + 0.001; return 1.0 - smoothstep(w - f, w + f, abs(fract(x) - 0.5)); }
@@ -38,19 +51,41 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
         if (abs(vObj.x) < 0.2 || vObj.y < 0.8) return abs(vObjN.x) > 0.8 ? sign(vObj.x) * (0.17 + vObj.z) : vObj.x; // front, back, and side panels
         vec2 q = vec2(vObj.x - sign(vObj.x) * mix(0.17, 0.283, clamp((1.4 - vObj.y) / 0.52, 0.0, 1.0)), vObj.z); return atan(q.x, q.y) * 0.07;
       }
+      // Distance round the chest from the centre front, or the centre back, by walking the outline of the body.
+      float girth() {
+        float a = atan(abs(vObj.x) / 0.205, (vObj.z > -0.02 ? vObj.z : -vObj.z) / 0.135), s = 0.0, h = a / 8.0;
+        for (int i = 0; i < 8; i++) { float t = (float(i) + 0.5) * h; s += length(vec2(0.205 * cos(t), 0.135 * sin(t))) * h; }
+        // Over the shoulders cloth hangs straight rather than gathering at the neck.
+        return mix(s, abs(vObj.x) * 1.04, smoothstep(1.2, 1.36, vObj.y));
+      }
+      // The picture covers the front. Sleeves, sides and back repeat its left panel, which has no pocket or buttons.
+      vec3 fabric() {
+        float side = smoothstep(1.24, 1.44, vObj.y); vec2 dx, dy;
+        float g = girth(), low = 1.0 - (1.455 - vObj.y) / 0.586; vec2 uv; bool sleeve = abs(vObj.x) > mix(0.196, 0.178, side);
+        if (sleeve) {
+          vec2 q = vec2(abs(vObj.x) - mix(0.17, 0.283, clamp((1.4 - vObj.y) / 0.52, 0.0, 1.0)), vObj.z);
+          uv = vec2(atan(q.x, q.y) * 0.07 / 0.4464, low);
+        } else uv = vec2(g / 0.4464, low);
+        bool front = uLoose < 0.5 && !sleeve && vObj.z > -0.02 && g < 0.2232;
+        dx = dFdx(uv); dy = dFdy(uv); if (length(dx) + length(dy) > 0.2) { dx = vec2(0.002); dy = vec2(0.002); }
+        if (front) uv.x = 0.5 + sign(vObj.x) * uv.x;
+        else { float t = abs(fract((uv.x + 0.08) / 0.72) * 2.0 - 1.0); uv.x = 0.04 + 0.36 * t; }
+        return textureGrad(uArt, uv, dx, dy).rgb;
+      }
       float knitH(float a) { float k = a * 170.0; return abs(fract(k) - 0.5) * 2.0; }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       if (abs(vObj.x) > uCover.x || vObj.y < uCover.y || vObj.y > uCover.z || (vObj.y < uCover.w && abs(vObj.x) < 0.215)) discard;
       float grainR = hash(vObj * 260.0); if (grainR > uReveal * 1.02) discard;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+      if (uHasArt > 0.5) diffuseColor.rgb = fabric();
       float ar = around(); vec3 ink = mix(vec3(0.85), vec3(0.09, 0.085, 0.09), uLight);
       if (uPattern == 1.0) { float w = band(ar * 26.0, 0.09) + band(ar * 26.0 + 0.26, 0.035); diffuseColor.rgb = mix(diffuseColor.rgb, ink, clamp(w, 0.0, 1.0) * 0.62); }
       if (uPattern == 2.0) { float w = band(ar * 17.0, 0.16) * 0.5 + band(vObj.y * 17.0, 0.16) * 0.5; float t = band(ar * 17.0 + 0.5, 0.03) + band(vObj.y * 17.0 + 0.5, 0.03); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.8), ink, uLight), w * 0.32 + clamp(t, 0.0, 1.0) * 0.2); }
       if (uPattern == 3.0) { vec2 g = vec2(ar, vObj.y) * 30.0; g.x += step(1.0, mod(g.y, 2.0)) * 0.5; float r = length(fract(g) - 0.5); diffuseColor.rgb = mix(diffuseColor.rgb, ink, (1.0 - smoothstep(0.09, 0.09 + fwidth(g.y) + 0.01, r)) * 0.8); }
       if (uPattern == 4.0) { float n = hash(vec3(ar * 420.0, vObj.y * 420.0, 1.0)) * 0.5 + hash(vec3(ar * 170.0, vObj.y * 900.0, 3.0)) * 0.5; diffuseColor.rgb *= 0.86 + n * 0.26; }
-      float yarn = hash(vec3(ar * 900.0, vObj.y * 300.0, 0.0)) * hash(vec3(ar * 300.0, vObj.y * 900.0, 2.0)); diffuseColor.rgb *= 0.965 + yarn * 0.12;
+      float yarn = hash(vec3(ar * 900.0, vObj.y * 300.0, 0.0)) * hash(vec3(ar * 300.0, vObj.y * 900.0, 2.0)); diffuseColor.rgb *= 0.965 + yarn * (uHasArt > 0.5 ? 0.05 : 0.12);
       diffuseColor.rgb *= 1.0 - uWeave * 0.28 * (1.0 - knitH(ar)) * (1.0 - smoothstep(0.2, 0.7, fwidth(ar * 170.0)));
-      if (vObjN.z > 0.05) { float d = 9.0; for (int i = 0; i < 12; i++) d = min(d, seg(vec2(abs(vObj.x), vObj.y), uSegs[i])); float f = fwidth(vObj.y) + 0.0002; diffuseColor.rgb *= 1.0 - 0.34 * (1.0 - smoothstep(0.0004, 0.0006 + f, d)); }
+      if (vObjN.z > 0.05 && uHasArt < 0.5) { float d = 9.0; for (int i = 0; i < 12; i++) d = min(d, seg(vec2(abs(vObj.x), vObj.y), uSegs[i])); float f = fwidth(vObj.y) + 0.0002; diffuseColor.rgb *= 1.0 - 0.34 * (1.0 - smoothstep(0.0004, 0.0006 + f, d)); }
       if (!gl_FrontFacing) diffuseColor.rgb *= 0.45;`);
   };
   return m;
@@ -109,9 +144,12 @@ export class Stage {
   }
   #drag() {
     const c = this.canvas; let x = 0, time = 0;
-    c.addEventListener('pointerdown', (e) => { this.held = true; x = e.clientX; time = e.timeStamp; c.setPointerCapture(e.pointerId); });
+    let from = null;
+    c.addEventListener('pointerdown', (e) => { this.held = true; from = [e.clientX, e.clientY]; x = e.clientX; time = e.timeStamp; c.setPointerCapture(e.pointerId); });
     c.addEventListener('pointermove', (e) => { if (!this.held) return; const d = (e.clientX - x) * 0.009; this.angle += d; this.spin = d / Math.max(0.008, (e.timeStamp - time) / 1000); x = e.clientX; time = e.timeStamp; });
-    for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, () => { this.held = false; this.spin = Math.max(-6, Math.min(6, this.spin)); });
+    for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, (e) => { this.held = false;
+      if (n === 'pointerup' && from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 8) { this.spin = 0; const s = this.pick(e.clientX, e.clientY); if (s) this.onTap?.(s); }
+      this.spin = Math.max(-6, Math.min(6, this.spin)); });
     c.addEventListener('keydown', (e) => { const d = { ArrowLeft: -0.3, ArrowRight: 0.3 }[e.key]; if (d) { this.angle += d; this.dirty = true; e.preventDefault(); } });
   }
   resize(w, h) { this.size = [w, h]; this.renderer.setSize(w, h, false); this.aim(w / h); this.dirty = true; }
@@ -144,14 +182,17 @@ export class Stage {
       const parts = sculpt(type, tuck), group = new THREE.Group(), under = !above.length || tuck ? 0 : slot === 'layer' ? 0.017 : 0.014, mat = clothMaterial(item, parts.lines, cover, tuck, under);
       const add = (geo, m) => { const x = this.rig.mesh(geo, m, KIND[slot] ?? 'upper', parts.cut); x.castShadow = !above.length; x.receiveShadow = true; group.add(x); }; // trimmed parts would still throw a shadow
       add(parts.shell, mat);
+      const real = art(item)?.map; // its own buttons and pocket are in the picture
       if (parts.cloth.length) {
         const hidden = slot === 'top' && above.length && cover.x === 0.12 && cutFor(item.type) !== 'shirt';
         const pm = clothMaterial(item, parts.lines, cover && { x: cover.x, low: cover.low }, false, under);
-        if (!hidden) parts.cloth.forEach((c) => add(c, pm));
+        if (real) pm.userData.u.uLoose.value = 1; // a collar is cut from the plain part of the cloth
+        if (real && item.collar === 'plain') pm.userData.u.uHasArt.value = 0;
+        if (!hidden) (real ? parts.cloth.slice(0, 1) : parts.cloth).forEach((c) => add(c, pm));
         mat.userData.more = pm;
       }
       const light = new THREE.Color(item.color).getHSL({}).l > 0.5;
-      if (!cover || cover.x !== 0.12) parts.trim.forEach((c) => add(c, flat(type === 'blazer' || type === 'coat' ? '#2a2320' : light ? '#f3efe8' : '#35302e', 0.35)));
+      if (!real && (!cover || cover.x !== 0.12)) parts.trim.forEach((c) => add(c, flat(type === 'blazer' || type === 'coat' ? '#2a2320' : light ? '#f3efe8' : '#35302e', 0.35)));
       if (slot === 'bottom' && tucked) {
         const b = this.belt ??= belt(), hide = flat('#2b1a13', 0.4);
         add(b.geo, hide);
@@ -160,12 +201,32 @@ export class Stage {
       }
       if (parts.lace) add(parts.lace, flat(SHOES.has(item.type) && item.type !== 'sneakers' && item.type !== 'trainers' ? '#1a1210' : '#f4f1ec', 0.8));
       if (parts.sole) add(parts.sole, flat(type === 'dress shoes' || type === 'boots' ? '#1c1513' : '#f1eee8', 0.7));
-      group.userData = { id: item.id, key: `${item.id}|${item.type}${item.color}${item.pattern}|${tuck}|${JSON.stringify(cover)}|${under}`, mat };
+      group.userData = { id: item.id, key: `${item.id}|${real ? 'art' : ''}|${item.type}${item.color}${item.pattern}|${tuck}|${JSON.stringify(cover)}|${under}`, mat };
       g[slot] = group;
     }
     return g;
   }
+  /** Which piece is under this point on the screen: its slot, or null. */
+  pick(px, py) {
+    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster(), all = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 3);
+    ray.setFromCamera(new THREE.Vector2(((px - r.left) / r.width) * 2 - 1, 1 - ((py - r.top) / r.height) * 2), this.camera);
+    this.scene.updateMatrixWorld();
+    let best = null;
+    for (const [slot, g] of Object.entries(this.worn)) {
+      g.traverse((o) => { if (o.isSkinnedMesh) o.boundingSphere = all; }); // it moves, so don't trust a cached one
+      const hit = ray.intersectObject(g, true)[0];
+      if (hit && (!best || hit.distance < best.distance)) best = { slot, distance: hit.distance };
+    }
+    return best?.slot ?? null;
+  }
+  /** Resolves once the pictures for these clothes are here, or can't be had. */
+  load(slots) { return Promise.all(Object.values(slots).map((i) => art(i)?.done)); }
   wear(slots, animate = true) {
+    this.asked = slots;
+    if (Object.values(slots).some((i) => i?.art && !art(i)?.map)) this.load(slots).then(() => { if (this.asked === slots && Object.values(slots).some((i) => i?.art && arts.get(i.art)?.map)) this.#dress(slots, false); });
+    this.#dress(slots, animate);
+  }
+  #dress(slots, animate) {
     const next = this.#build(slots), tops = ['top', 'layer', 'outerwear'].map((s) => slots[s]).filter(Boolean);
     this.dressed.value = !slots.top ? 0 : tops.some((i) => !SHORT.has(cutFor(i.type))) ? 2 : 1;
     for (const slot of new Set([...Object.keys(this.worn), ...Object.keys(next)])) {

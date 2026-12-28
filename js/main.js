@@ -56,7 +56,7 @@ function choose(day, mode) {
   state.day = day;
   const now = new Date().getHours();
   state.mode = mode ?? (day === 0 ? days[0].fits.find((f) => f.to > now) ?? days[0].fits.at(-1) : days[day].fits[0]).mode;
-  state.slots = { ...fit().slots }; state.changed = fit().own;
+  state.slots = { ...fit().slots }; state.changed = fit().own; state.off = null;
   paint();
 }
 function paint() {
@@ -79,8 +79,14 @@ function paint() {
   $('why').textContent = reason(w);
   const pack = packList(day);
   $('pack').textContent = pack.length ? `Before you leave: ${pack.map((p) => p[0].toLowerCase() + p.slice(1)).join('; ')}.` : '';
-  list();
+  list(); strip();
   stage?.wear(state.slots);
+}
+// The outermost thing that can come off, and the last one that did.
+function strip() {
+  const i = state.slots.outerwear ?? state.slots.layer, o = state.off && !state.slots[state.off.category] ? state.off : null;
+  $('takeoff').hidden = !i; $('takeoff').textContent = i ? `Take off the ${i.type}` : ''; $('takeoff').onclick = () => dress(i);
+  $('puton').hidden = !o; $('puton').textContent = o ? `Put the ${o.type} back on` : ''; $('puton').onclick = () => dress(o);
 }
 function reason(w) {
   const worn = Object.values(state.slots).filter(Boolean), loud = worn.filter((i) => !isNeutral(i.color)), low = (i) => i.name.toLowerCase();
@@ -94,7 +100,7 @@ function reason(w) {
 const FILTERS = { all: 'Everything', outerwear: 'Outerwear', layer: 'Knits and layers', top: 'Shirts and tees', bottom: 'Trousers', shoes: 'Shoes' };
 const RANK = Object.keys(FILTERS);
 function swatch(i) {
-  if (i.photo) return make('img', { className: 'cloth', src: i.photo, alt: '' });
+  if (i.photo || i.art) return make('img', { className: 'cloth', src: i.photo ?? `${i.art}-small.webp`, alt: '', loading: 'lazy' });
   const c = make('span', { className: 'cloth' }), ink = parseInt(i.color.slice(1, 3), 16) > 130 ? 'rgba(40,30,34,.42)' : 'rgba(255,255,255,.4)';
   c.style.setProperty('--c', i.color);
   const p = { striped: `repeating-linear-gradient(90deg, ${ink} 0 2px, transparent 2px 9px)`, checked: `repeating-linear-gradient(90deg, ${ink} 0 1px, transparent 1px 13px), repeating-linear-gradient(0deg, ${ink} 0 1px, transparent 1px 13px)`,
@@ -123,6 +129,8 @@ function dress(i) {
   const worn = state.slots[i.category]?.id === i.id, optional = i.category === 'outerwear' || i.category === 'layer';
   if (worn && !optional) return;
   state.slots = { ...state.slots, [i.category]: worn ? null : i }; state.changed = true;
+  if (worn) state.off = i; else if (state.off?.category === i.category) state.off = null;
+  strip();
   // Keep the list where it is while someone is browsing: update rows in place rather than re-sorting.
   for (const b of $('list').querySelectorAll('.piece')) {
     const x = items.find((y) => y.id === b.dataset.id), w = state.slots[x.category]?.id === x.id, o = x.category === 'outerwear' || x.category === 'layer';
@@ -139,7 +147,7 @@ $('another').onclick = () => {
   // Leave out the shirt or tee just shown, so each press is a visibly different look.
   const next = planOutfit(items, { mode: f.mode, weather: f.weather, date: days[state.day].date, avoid: seen, exclude: new Set([state.slots.top?.id]) });
   if (!next.slots.top) { seen.clear(); return; }
-  state.slots = next.slots; state.changed = false; paint(); keep();
+  state.slots = next.slots; state.changed = false; state.off = null; paint(); keep();
 };
 
 const cards = days.map((d, n) => {
@@ -152,7 +160,7 @@ const cards = days.map((d, n) => {
 function label() {
   cards.forEach(({ text }, n) => { const { mode, weather: w } = days[n].fits[0]; text.textContent = cap(mode) + (w.known ? `, ${w.min}° to ${w.max}°${w.rainChance >= 45 ? ', rain' : ''}` : ''); });
 }
-const shoot = (n) => { if (stage?.size) stage.snapshot(days[n].fits[0].slots, cards[n].c); };
+const shoot = async (n) => { if (!stage?.size) return; await stage.load(days[n].fits[0].slots); stage.snapshot(days[n].fits[0].slots, cards[n].c); };
 // Clothes added, corrected or removed by the owner. Returns false if the device has no room left.
 function update(next, show) {
   if (!store.set('closet', next)) return false;
@@ -166,7 +174,7 @@ function update(next, show) {
 }
 const edit = editor({ changes: () => changes, update, catalogue: WARDROBE });
 let round = 0;
-async function shootAll() { const mine = ++round; for (let n = 0; n < cards.length && mine === round; n++) { shoot(n); await pause(120); } }
+async function shootAll() { const mine = ++round; for (let n = 0; n < cards.length && mine === round; n++) { await shoot(n); await pause(120); } }
 label(); choose(0);
 
 async function forecast() {
@@ -205,9 +213,12 @@ try { navigator.serviceWorker?.register('sw.js').catch((e) => console.warn(e)); 
   try {
     const { Stage } = await import('./stage.js'), canvas = $('figure');
     stage = new Stage(canvas);
+    // Any tap on the upper body lifts off whatever is outermost.
+    stage.onTap = (slot) => { const i = state.slots.outerwear ?? state.slots.layer; if (i && ['outerwear', 'layer', 'top'].includes(slot)) dress(i); };
     const fitCanvas = () => { const r = canvas.parentElement.getBoundingClientRect(); stage.frame = r.width < 560 ? { y: 0.85, h: 2.56, x: 0.21 } : { y: 0.87, h: 2.46, x: 0.13 }; stage.resize(Math.round(r.width), Math.round(r.height)); };
     new ResizeObserver(fitCanvas).observe(canvas.parentElement); fitCanvas();
     stage.paused = store.get('still', false); $('hold').textContent = stage.paused ? 'Move' : 'Hold still'; $('hold').hidden = stage.still;
+    await Promise.race([stage.load(state.slots), pause(2500)]);
     stage.wear(state.slots, false); stage.render(); canvas.classList.add('on');
     window.gentmode = stage;
     await pause(900);

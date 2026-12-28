@@ -120,3 +120,7 @@ img.cloth { object-fit: cover; display: block; } .none { padding: 1.5rem 0; colo
 #piece fieldset label { min-height: 44px; display: flex; align-items: center; gap: .6rem; } #piece [type=checkbox] { flex: none; width: 20px; height: 20px; accent-color: var(--claret); }
 #piecenote { color: #9c1c2e; font-weight: 550; } #piecenote:empty { display: none; }
 #piece .go { display: flex; gap: .5rem; margin-top: .75rem; flex-wrap: wrap; } #piece .go button + button { background: none; color: var(--claret); padding: 0 .9rem; } #remove { margin-left: auto; } #remove[hidden] { display: none; }
+/* Taking a layer off, beside the figure */
+.say #takeoff, .say #puton { display: block; text-align: left; line-height: 1.25; font-weight: 550; } .say #takeoff[hidden], .say #puton[hidden] { display: none; }
+@media (min-width: 821px) and (max-height: 760px) { .say #puton, .say #takeoff { min-height: 40px; } }
+@media (max-width: 820px) and (max-height: 700px) { .say #takeoff, .say #puton { display: none; } }

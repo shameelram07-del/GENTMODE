@@ -127,8 +127,9 @@ function upper(o) {
   // Where the cloth stops: hem, sleeve ends, neckline, front opening. Negative means cloth.
   const cut = (sx, y, z) => {
     const x = abs(sx);
-    const ad = arm(x, y, z, r0, r1, r2), s = along, isArm = s > 0.3 && ad < form(x, y, z);
-    let c = isArm ? (s - o.sleeve) * 0.28 : h - y + (o.curve ? -o.curve * step(0.05, 0.18, x) + o.curve * 0.4 : 0);
+    const ad = arm(x, y, z, r0, r1, r2), s = along, out = form(x, y, z), isArm = s > 0.3 && ad < out;
+    let c = isArm ? (o.sleeve < 1 ? min((s - o.sleeve) * 0.28, out - 0.007) : (s - o.sleeve) * 0.28) : // a short sleeve ends without cutting into the side of the body
+      h - y + (o.curve ? -o.curve * step(0.05, 0.18, x) + o.curve * 0.4 : 0);
     if (y > 1.38) c = max(c, (1 - Math.hypot(x / o.neck[0], (z + 0.012) / (z > -0.012 ? o.neck[1] : o.neck[2]))) * 0.07);
     if (o.v && z > 0) c = max(c, min(mix(0, 0.078, clamp01((y - o.v) / (1.47 - o.v))) - x, y - o.v + 0.001));
     if (o.open && z > 0) c = max(c, o.open(y) - x);
