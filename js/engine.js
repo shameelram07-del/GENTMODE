@@ -126,9 +126,11 @@ function wearPenalty(item, date, planned) {
  * locks: { slot: itemId | null } pins a slot (null = leave it empty).
  * avoid: Set of outfit signatures already rejected; exclude: Set of item ids.
  */
+// Ties are drawn by lot, a new draw each day, so a big wardrobe rotates instead of favouring whatever is listed first.
+const draw = (text) => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return (h ^ (h >>> 13)) >>> 0; };
 export function planOutfit(items, { mode, weather, date, planned = new Map(), locks = {}, avoid = new Set(), exclude = new Set() }) {
   const penalty = new Map(items.map((i) => [i.id, wearPenalty(i, date, planned)]));
-  const need = warmthNeeded(weather.feels, mode);
+  const need = warmthNeeded(weather.feels, mode), lot = (id) => draw(date + id);
   const pool = {};
   for (const slot of SLOTS) {
     if (slot in locks) {
@@ -137,7 +139,7 @@ export function planOutfit(items, { mode, weather, date, planned = new Map(), lo
     }
     const usable = items
       .filter((i) => i.category === slot && i.modes.includes(mode) && !i.inWash && !exclude.has(i.id))
-      .sort((a, b) => penalty.get(a.id) - penalty.get(b.id) || (a.id < b.id ? -1 : 1));
+      .sort((a, b) => penalty.get(a.id) - penalty.get(b.id) || lot(a.id) - lot(b.id) || (a.id < b.id ? -1 : 1));
     const cap = { top: 12, bottom: 8, shoes: 5, layer: 6, outerwear: 6, accessory: 30 }[slot];
     // Keep wet-weather pieces in the running even when the cap would drop them.
     const kept = usable.slice(0, cap);
