@@ -34,6 +34,7 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
   const u = m.userData.u = {
     uReveal: { value: 1 }, uUnder: { value: under }, uPattern: { value: art(item)?.map ? 0 : PATTERN[item.pattern] ?? 0 }, uWeave: { value: shoe ? 0 : WEAVE[item.type] ?? 0.12 }, uSegs: { value: segs },
     uCover: { value: new THREE.Vector4(cover?.x ?? 9, cover?.low ?? -9, cover?.high ?? 9, tuck ? 1.01 : -9) },
+    uNeck: { value: new THREE.Vector3(...(cover?.neck ?? [0, 0, 0])) },
     uArt: { value: art(item)?.map ?? null }, uHasArt: { value: art(item)?.map ? 1 : 0 }, uLoose: { value: 0 },
     uLight: { value: new THREE.Color(item.color).getHSL({}).l > 0.45 ? 1 : 0 },
   };
@@ -42,7 +43,7 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uUnder;')
       .replace('#include <begin_vertex>', 'vObj = position; vObjN = normal; vec3 transformed = position + normal * ((1.0 - uReveal) * 0.05 - uUnder * (1.0 - smoothstep(1.38, 1.47, position.y)));');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uPattern, uWeave, uLight; uniform vec4 uSegs[12]; uniform vec4 uCover; uniform sampler2D uArt; uniform float uHasArt, uLoose;
+      varying vec3 vObj; varying vec3 vObjN; uniform float uReveal, uPattern, uWeave, uLight; uniform vec4 uSegs[12]; uniform vec4 uCover; uniform vec3 uNeck; uniform sampler2D uArt; uniform float uHasArt, uLoose;
       float hash(vec3 p) { return fract(sin(dot(floor(p), vec3(127.1, 311.7, 74.7))) * 43758.5453); }
       float seg(vec2 p, vec4 s) { vec2 a = p - s.xy, b = s.zw - s.xy; return length(a - b * clamp(dot(a, b) / max(dot(b, b), 1e-6), 0.0, 1.0)); }
       float band(float x, float w) { float f = min(fwidth(x), 0.12) + 0.001; return 1.0 - smoothstep(w - f, w + f, abs(fract(x) - 0.5)); }
@@ -75,6 +76,7 @@ function clothMaterial(item, lines, cover, tuck, under = 0) {
       float knitH(float a) { float k = a * 170.0; return abs(fract(k) - 0.5) * 2.0; }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       if (abs(vObj.x) > uCover.x || vObj.y < uCover.y || vObj.y > uCover.z || (vObj.y < uCover.w && abs(vObj.x) < 0.215)) discard;
+      if (uNeck.x > 0.0 && length(vec2(vObj.x / uNeck.x, (vObj.z + 0.012) / (vObj.z > -0.012 ? uNeck.y : uNeck.z))) > 1.03) discard; // only what the neckline shows
       float grainR = hash(vObj * 260.0); if (grainR > uReveal * 1.02) discard;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       if (uHasArt > 0.5) diffuseColor.rgb = fabric();
@@ -166,7 +168,7 @@ export class Stage {
   // Someone who has just been handed a new piece looks down and straightens it.
   react(slot) { if (!this.still && !this.paused) this.rig.play(slot === 'shoes' ? 'step' : slot === 'bottom' ? 'hip' : 'cuffs'); }
   #build(slots) {
-    const g = {}, tucked = slots.top?.type === 'shirt' && SMART.has(slots.bottom?.type);
+    const g = {}, tucked = slots.top?.type === 'shirt' && SMART.has(slots.bottom?.type), closes = (i) => i && ['knit', 'sweatshirt', 'puffer'].includes(cutFor(i.type)), shut = closes(slots.layer) || closes(slots.outerwear);
     for (const [slot, item] of Object.entries(slots)) {
       const type = item && slot !== 'accessory' && cutFor(item.type);
       if (!type) continue;
@@ -175,17 +177,17 @@ export class Stage {
       let cover = null;
       const above = slot === 'top' ? [slots.layer, slots.outerwear].filter(Boolean) : slot === 'layer' ? [slots.outerwear].filter(Boolean) : [];
       if (above.length) {
-        const closed = above.some((i) => ['knit', 'sweatshirt', 'puffer'].includes(cutFor(i.type)));
-        cover = closed ? { x: 0.12, low: 1.44 } : { x: 0.165, low: slot === 'top' && !tuck ? 0.875 : -9 };
+        const closed = above.some(closes);
+        cover = closed ? { x: 0.12, low: 1.44, neck: sculpt(cutFor(above.find(closes).type)).cut.neck } : { x: 0.165, low: slot === 'top' && !tuck ? 0.875 : -9 };
       }
-      if (slot === 'bottom' && !tucked && slots.top) cover = { high: 0.885 };
-      const parts = sculpt(type, tuck), group = new THREE.Group(), under = !above.length || tuck ? 0 : slot === 'layer' ? 0.017 : 0.014, mat = clothMaterial(item, parts.lines, cover, tuck, under);
+      if (slot === 'bottom' && (!tucked || shut) && slots.top) cover = { high: 0.885 };
+      const parts = sculpt(type, tuck), group = new THREE.Group(), under = !above.length || tuck ? 0 : slot === 'layer' ? 0.017 : cutFor(item.type) === 'short-sleeve shirt' ? 0.022 : 0.014, mat = clothMaterial(item, parts.lines, cover, tuck, under);
       const add = (geo, m) => { const x = this.rig.mesh(geo, m, KIND[slot] ?? 'upper', parts.cut); x.castShadow = !above.length; x.receiveShadow = true; group.add(x); }; // trimmed parts would still throw a shadow
       add(parts.shell, mat);
       const real = art(item)?.map; // its own buttons and pocket are in the picture
       if (parts.cloth.length) {
         const hidden = slot === 'top' && above.length && cover.x === 0.12 && cutFor(item.type) !== 'shirt';
-        const pm = clothMaterial(item, parts.lines, cover && { x: cover.x, low: cover.low }, false, under);
+        const pm = clothMaterial(item, parts.lines, cover && { x: cover.x, low: cover.low, neck: cover.neck }, false, under);
         if (real) pm.userData.u.uLoose.value = 1; // a collar is cut from the plain part of the cloth
         if (real && item.collar === 'plain') pm.userData.u.uHasArt.value = 0;
         if (!hidden) (real ? parts.cloth.slice(0, 1) : parts.cloth).forEach((c) => add(c, pm));
@@ -193,7 +195,7 @@ export class Stage {
       }
       const light = new THREE.Color(item.color).getHSL({}).l > 0.5;
       if (!real && (!cover || cover.x !== 0.12)) parts.trim.forEach((c) => add(c, flat(type === 'blazer' || type === 'coat' ? '#2a2320' : light ? '#f3efe8' : '#35302e', 0.35)));
-      if (slot === 'bottom' && tucked) {
+      if (slot === 'bottom' && tucked && !shut) {
         const b = this.belt ??= belt(), hide = flat('#2b1a13', 0.4);
         add(b.geo, hide);
         const buckle = new THREE.TorusGeometry(0.0145, 0.0021, 8, 4); buckle.rotateZ(Math.PI / 4).scale(1.15, 1.05, 1).translate(0, 1, b.z + 0.008);
@@ -247,7 +249,7 @@ export class Stage {
   snapshot(slots, target, angle = -0.42) {
     const keep = { dressed: this.dressed.value, worn: this.worn, angle: this.angle, anims: this.anims, ratio: this.renderer.getPixelRatio() }, [w, h] = [target.width, target.height];
     this.table.remove(...Object.values(keep.worn));
-    this.worn = {}; this.wear(slots, false);
+    this.worn = {}; this.#dress(slots, false);
     this.angle = angle; this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); this.aim(w / h, { y: 0.92, h: 2.02, x: 0 });
     this.rig.pose(true); this.render();
     target.getContext('2d').drawImage(this.canvas, 0, 0);
